@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: lvji
+          POSTGRES_PASSWORD: lvji
+          POSTGRES_DB: lvji_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lvji"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://lvji:lvji@127.0.0.1:5432/lvji_test
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: 设置 Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: 类型检查
+        run: pnpm typecheck
+
+      - name: 单元测试
+        run: pnpm test
+
+      - name: 应用数据库迁移
+        run: node scripts/migrate.mjs
+
+      - name: 数据库集成测试（真实 PostgreSQL）
+        run: pnpm test:db

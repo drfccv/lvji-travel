@@ -41,3 +41,8 @@ next-env.d.ts
 /work/
 /.openai/
 /release/
+tsconfig.tsbuildinfo
+
+# local test infrastructure & agent scratch (embedded PostgreSQL, wrangler state)
+/.temp/
+/.wrangler/

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 临时工作区（脚本副本、构建产物等）不参与 lint：
+    ".temp/**",
   ]),
 ]);
 
