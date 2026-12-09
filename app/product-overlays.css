@@ -60,3 +60,52 @@
 .versions .restore-version:disabled {
   opacity: 0.5;
 }
+.share-dialog .share-hint {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.share-dialog .share-new {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.share-dialog .share-new input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+}
+.share-dialog .share-new button {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--green);
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.share-dialog .share-create {
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px dashed var(--green);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.share-dialog .share-create:disabled {
+  opacity: 0.5;
+}
+.share-dialog article.revoked {
+  opacity: 0.55;
+}

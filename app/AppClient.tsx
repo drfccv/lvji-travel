@@ -3,13 +3,17 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
+  History,
   Lock,
   Moon,
   Pencil,
   RefreshCw,
+  Share2,
+  Sparkles,
   Trash2,
   Unlock,
   Sun,
@@ -19,6 +23,7 @@ import { SettingsPanel } from "./SettingsPanel";
 import { AiAssistant } from "./AiAssistant";
 import { FormChoiceField, PaceField, TravelDateField } from "./PlanningFields";
 import { buildTripCalendar } from "@/lib/calendar";
+import { endTime } from "@/lib/trips/share-payload";
 import { demoApi } from "@/lib/demo-api";
 import {
   defaultTravelPreferences,
@@ -61,6 +66,13 @@ type TripDay = {
   date: string;
   title: string;
   items: TripItem[];
+  routes?: Array<{
+    fromItemId: string;
+    toItemId: string;
+    mode: string;
+    durationMinutes?: number | null;
+    distanceMeters?: number | null;
+  }>;
   weather?: {
     weather: string;
     low: number;
@@ -103,6 +115,19 @@ const money = (value: number, currency = "CNY") =>
     currency,
     maximumFractionDigits: 0,
   }).format(value);
+const routeModeLabel: Record<string, string> = {
+  walking: "步行",
+  transit: "公交",
+  driving: "驾车",
+  riding: "骑行",
+  cycling: "骑行",
+};
+const routeDistance = (meters?: number | null) =>
+  meters == null
+    ? ""
+    : meters >= 1000
+      ? ` · ${(meters / 1000).toFixed(1)} 公里`
+      : ` · ${meters} 米`;
 const budgetPerPerson = (trip: Trip) => {
   const travelers = Number(trip.constraints?.travelers) || 1;
   if (trip.budgetTotal) return trip.budgetTotal / travelers;
@@ -176,6 +201,20 @@ export default function App() {
     { id: string; revision: number; label: string; createdAt: string }[]
   >([]);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareLinks, setShareLinks] = useState<
+    {
+      id: string;
+      createdAt: string;
+      expiresAt: string | null;
+      revokedAt: string | null;
+    }[]
+  >([]);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [newShare, setNewShare] = useState<{
+    id: string;
+    url: string;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Trip | null>(null);
   const [clearScheduleOpen, setClearScheduleOpen] = useState(false);
   const [addFormOpen, setAddFormOpen] = useState(false);
@@ -183,6 +222,8 @@ export default function App() {
   const [expandedItemIds, setExpandedItemIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [flashItemId, setFlashItemId] = useState<string | null>(null);
   const [dateMode, setDateMode] = useState<"dates" | "days">("dates");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -445,6 +486,79 @@ export default function App() {
       setBusy(false);
     }
   };
+  const shareBaseUrl = () => {
+    const { origin, pathname } = window.location;
+    const base = pathname.endsWith("/")
+      ? pathname.slice(0, -1)
+      : pathname.replace(/\/[^/]*$/, "");
+    return `${origin}${base}`;
+  };
+  const openShare = async () => {
+    if (!trip) return;
+    try {
+      const result = await api<{ links: typeof shareLinks }>(
+        `/api/trips/${trip.id}/share`,
+      );
+      setShareLinks(result.links);
+      setNewShare(null);
+      setShareOpen(true);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "读取分享链接失败");
+    }
+  };
+  const createShareLink = async () => {
+    if (!trip || shareBusy) return;
+    setShareBusy(true);
+    try {
+      const result = await api<{
+        link: (typeof shareLinks)[number];
+        token: string;
+      }>(`/api/trips/${trip.id}/share`, {
+        method: "POST",
+        body: JSON.stringify({ expiresInDays: 7 }),
+      });
+      setShareLinks((rows) => [result.link, ...rows]);
+      setNewShare({
+        id: result.link.id,
+        url: `${shareBaseUrl()}/share?token=${result.token}`,
+      });
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "生成分享链接失败");
+    } finally {
+      setShareBusy(false);
+    }
+  };
+  const revokeShareLink = async (linkId: string) => {
+    if (!trip || shareBusy) return;
+    setShareBusy(true);
+    try {
+      await api(`/api/trips/${trip.id}/share?linkId=${linkId}`, {
+        method: "DELETE",
+      });
+      setShareLinks((rows) =>
+        rows.map((row) =>
+          row.id === linkId
+            ? { ...row, revokedAt: new Date().toISOString() }
+            : row,
+        ),
+      );
+      setNewShare((current) => (current?.id === linkId ? null : current));
+      toast("分享链接已撤销");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "撤销失败");
+    } finally {
+      setShareBusy(false);
+    }
+  };
+  const copyShareUrl = async () => {
+    if (!newShare) return;
+    try {
+      await navigator.clipboard.writeText(newShare.url);
+      toast("链接已复制，发给同行人即可");
+    } catch {
+      toast("复制失败，请手动复制链接");
+    }
+  };
   const deleteTrip = async () => {
     if (!deleteTarget || busy) return;
     setBusy(true);
@@ -480,6 +594,63 @@ export default function App() {
     link.click();
     URL.revokeObjectURL(url);
   };
+
+  const locateItem = useCallback(
+    (dayId: string | null, itemId?: string | null) => {
+      setAiDrawerOpen(false);
+      const days = trip?.days || [];
+      const index = dayId ? days.findIndex((d) => d.id === dayId) : -1;
+      if (index >= 0) setSelectedDay(index);
+      window.setTimeout(() => {
+        if (itemId) {
+          const target = document.getElementById(`item-${itemId}`);
+          if (target) {
+            target.scrollIntoView({ block: "center", behavior: "smooth" });
+            setFlashItemId(itemId);
+            window.setTimeout(
+              () =>
+                setFlashItemId((current) => (current === itemId ? null : current)),
+              1700,
+            );
+            return;
+          }
+        }
+        document
+          .querySelector<HTMLElement>(".schedule")
+          ?.scrollTo({ top: 0, behavior: "smooth" });
+      }, 80);
+    },
+    [trip],
+  );
+
+  // 窄屏抽屉打开时锁定页面滚动，关闭后回到原来的滚动位置。
+  useEffect(() => {
+    if (!aiDrawerOpen) return;
+    const scrollY = window.scrollY;
+    const body = document.body;
+    const previous = {
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflowY: body.style.overflowY,
+    };
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflowY = "scroll";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAiDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      body.style.position = previous.position;
+      body.style.top = previous.top;
+      body.style.width = previous.width;
+      body.style.overflowY = previous.overflowY;
+      window.scrollTo(0, scrollY);
+    };
+  }, [aiDrawerOpen]);
 
   const day = trip?.days?.[selectedDay];
   const totalCost = useMemo(
@@ -747,7 +918,17 @@ export default function App() {
             >
               ← 返回全部行程
             </button>
-            <h1>{trip.title}</h1>
+            <div className="trip-title-row">
+              <h1>{trip.title}</h1>
+              <button
+                className="share-inline"
+                onClick={openShare}
+                title="分享给同行人"
+              >
+                <Share2 aria-hidden="true" />
+                <span>分享给同行人</span>
+              </button>
+            </div>
             <p>
               {trip.startDate
                 ? `${fmt(trip.startDate)} — ${fmt(trip.endDate)}`
@@ -765,7 +946,7 @@ export default function App() {
                   : "未设置人均预算"}
               </small>
             </div>
-            <div className="day-tabs">
+            <div className="day-tabs day-tabs-side">
               {trip.days?.map((d, index) => (
                 <button
                   key={d.id}
@@ -778,24 +959,56 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <div className="side-actions">
-              <button onClick={showVersions}>版本历史</button>
-              <button onClick={exportCalendar}>导出日历</button>
-              <button
-                className="clear-schedule"
-                onClick={() => setClearScheduleOpen(true)}
-              >
-                清空日程
-              </button>
-            </div>
+            <details className="side-more">
+              <summary>更多操作</summary>
+              <div className="side-actions">
+                <button onClick={showVersions}>
+                  <History aria-hidden="true" />
+                  版本历史
+                </button>
+                <button onClick={exportCalendar}>
+                  <Calendar aria-hidden="true" />
+                  导出日历
+                </button>
+                <button
+                  className="clear-schedule"
+                  onClick={() => setClearScheduleOpen(true)}
+                >
+                  <Trash2 aria-hidden="true" />
+                  清空日程
+                </button>
+              </div>
+            </details>
           </aside>
           <section className="schedule">
-            <header>
-              <div>
-                <span className="kicker">{day?.date}</span>
-                <h2>{day?.title}</h2>
-              </div>
-            </header>
+            <div className="schedule-top">
+              <header>
+                <div>
+                  <span className="kicker">{day?.date}</span>
+                  <h2>{day?.title}</h2>
+                </div>
+                <button
+                  className="ai-launcher"
+                  onClick={() => setAiDrawerOpen(true)}
+                  aria-label="打开 AI 助手"
+                >
+                  <Sparkles aria-hidden="true" />
+                  AI 助手
+                </button>
+              </header>
+              <nav className="day-tabs day-tabs-inline" aria-label="选择日期">
+                {trip.days?.map((d, index) => (
+                  <button
+                    key={d.id}
+                    className={selectedDay === index ? "active" : ""}
+                    onClick={() => setSelectedDay(index)}
+                  >
+                    <span>DAY {String(d.dayIndex).padStart(2, "0")}</span>
+                    <b>{fmt(d.date)}</b>
+                  </button>
+                ))}
+              </nav>
+            </div>
             {day?.weather && (
               <section
                 className="weather-strip"
@@ -843,9 +1056,41 @@ export default function App() {
               {day?.items.length ? (
                 [...day.items]
                   .sort((a, b) => a.position - b.position)
-                  .map((item) => (
-                    <article className="agenda-item" key={item.id}>
-                      <time>{item.startTime}</time>
+                  .map((item, itemIndex, sorted) => {
+                    const previous = sorted[itemIndex - 1];
+                    const route = previous
+                      ? day?.routes?.find(
+                          (entry) =>
+                            entry.fromItemId === previous.id &&
+                            entry.toItemId === item.id,
+                        )
+                      : null;
+                    const isTransit = item.type === "交通";
+                    return (
+                      <div className="agenda-row" key={item.id}>
+                        {route && (
+                          <div className="agenda-link" aria-hidden="true">
+                            <span className="link-rail"></span>
+                            <span className="link-text">
+                              {routeModeLabel[route.mode] || "通勤"}
+                              {route.durationMinutes != null
+                                ? ` 约 ${route.durationMinutes} 分钟`
+                                : ""}
+                              {routeDistance(route.distanceMeters)}
+                            </span>
+                          </div>
+                        )}
+                        <article
+                          id={`item-${item.id}`}
+                          data-item-id={item.id}
+                          className={`agenda-item${isTransit ? " is-transit" : ""}${flashItemId === item.id ? " flash" : ""}`}
+                        >
+                      <time>
+                        <b>{item.startTime}</b>
+                        <span className="end">
+                          {endTime(item.startTime, item.durationMinutes)}
+                        </span>
+                      </time>
                       <div className="rail">
                         <i></i>
                       </div>
@@ -954,7 +1199,8 @@ export default function App() {
                             <div className="activity-heading">
                               <span>{item.type}</span>
                               <footer>
-                                {item.metadata?.introduction && (
+                                {(item.metadata?.introduction ||
+                                  item.metadata?.imageUrl) && (
                                   <button
                                     className="details-toggle"
                                     onClick={() =>
@@ -1024,35 +1270,47 @@ export default function App() {
                                 </button>
                               </footer>
                             </div>
-                            {item.metadata?.imageUrl && (
-                              <img
-                                className="activity-image"
-                                src={item.metadata.imageUrl}
-                                alt={item.title}
-                                loading="lazy"
-                                referrerPolicy="no-referrer"
-                              />
-                            )}
                             <h3>{item.title}</h3>
-                            <p>
+                            {item.metadata?.address && (
+                              <p className="activity-address">
+                                {item.metadata.address}
+                              </p>
+                            )}
+                            <p className="activity-meta">
                               {item.durationMinutes} 分钟
                               {item.cost
                                 ? ` · ${money(item.cost, trip.currency)}`
                                 : ""}
                               {item.notes ? ` · ${item.notes}` : ""}
                             </p>
-                            {item.metadata?.introduction &&
+                            {(item.metadata?.introduction ||
+                              item.metadata?.imageUrl) &&
                               expandedItemIds.has(item.id) && (
                                 <div className="activity-details">
-                                  <b>地点介绍</b>
-                                  <p>{item.metadata.introduction}</p>
+                                  {item.metadata?.imageUrl && (
+                                    <img
+                                      className="activity-image"
+                                      src={item.metadata.imageUrl}
+                                      alt={item.title}
+                                      loading="lazy"
+                                      referrerPolicy="no-referrer"
+                                    />
+                                  )}
+                                  {item.metadata?.introduction && (
+                                    <>
+                                      <b>地点介绍</b>
+                                      <p>{item.metadata.introduction}</p>
+                                    </>
+                                  )}
                                 </div>
                               )}
                           </>
                         )}
                       </div>
-                    </article>
-                  ))
+                        </article>
+                      </div>
+                    );
+                  })
               ) : (
                 <button
                   className="day-empty ai-generate-empty"
@@ -1175,6 +1433,13 @@ export default function App() {
               </form>
             )}
           </section>
+          {aiDrawerOpen && (
+            <div
+              className="ai-drawer-backdrop"
+              onClick={() => setAiDrawerOpen(false)}
+              aria-hidden="true"
+            />
+          )}
           <AiAssistant
             tripId={trip.id}
             destination={trip.destination}
@@ -1182,7 +1447,10 @@ export default function App() {
             busy={busy}
             onApply={apply}
             onSettings={() => setScreen("settings")}
+            onLocate={locateItem}
             request={api}
+            drawerOpen={aiDrawerOpen}
+            onCloseDrawer={() => setAiDrawerOpen(false)}
           />
         </section>
       )}
@@ -1228,6 +1496,66 @@ export default function App() {
                     onClick={() => restoreVersion(v.id)}
                   >
                     回退到这里
+                  </button>
+                )}
+              </article>
+            ))}
+          </section>
+        </div>
+      )}
+      {shareOpen && (
+        <div className="overlay" onClick={() => setShareOpen(false)}>
+          <section
+            className="versions share-dialog"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header>
+              <div>
+                <span className="kicker">READ-ONLY SHARE</span>
+                <h2>分享给同行人</h2>
+              </div>
+              <button onClick={() => setShareOpen(false)}>×</button>
+            </header>
+            <p className="share-hint">
+              同行人打开链接只能查看当天时间轴、集合点与一键导航，不能修改行程；链接可随时撤销。
+            </p>
+            {newShare && (
+              <div className="share-new">
+                <input
+                  readOnly
+                  value={newShare.url}
+                  onFocus={(event) => event.currentTarget.select()}
+                  aria-label="分享链接"
+                />
+                <button onClick={copyShareUrl}>复制链接</button>
+              </div>
+            )}
+            <button
+              className="share-create"
+              disabled={shareBusy}
+              onClick={createShareLink}
+            >
+              {shareBusy ? "正在处理…" : "生成新链接（7 天有效）"}
+            </button>
+            {shareLinks.map((link) => (
+              <article key={link.id} className={link.revokedAt ? "revoked" : ""}>
+                <i></i>
+                <div>
+                  <b>{link.revokedAt ? "已撤销" : "生效中"}</b>
+                  <small>
+                    创建 {new Date(link.createdAt).toLocaleString("zh-CN")}
+                    {link.expiresAt
+                      ? ` · 到期 ${new Date(link.expiresAt).toLocaleDateString("zh-CN")}`
+                      : ""}
+                  </small>
+                </div>
+                {!link.revokedAt && (
+                  <button
+                    className="restore-version"
+                    disabled={shareBusy}
+                    onClick={() => revokeShareLink(link.id)}
+                  >
+                    撤销
                   </button>
                 )}
               </article>

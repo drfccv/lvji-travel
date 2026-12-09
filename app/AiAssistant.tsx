@@ -1,11 +1,19 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- MCP image hosts are dynamic and cannot be preconfigured. */
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { normalizeMarkdownTables } from "@/lib/markdown";
+import {
+  buildConflictFixPrompt,
+  type PreviewIssue,
+} from "@/lib/trips/validate";
+import {
+  buildPreviewChanges,
+  type DiffDay,
+} from "@/lib/trips/preview-diff";
 import {
   ArrowUp,
   Pencil,
@@ -19,6 +27,7 @@ import {
   TriangleAlert,
   Undo2,
   Wrench,
+  X,
 } from "lucide-react";
 
 type Proposal = {
@@ -97,7 +106,10 @@ export function AiAssistant({
   busy,
   onApply,
   onSettings,
+  onLocate,
   request,
+  drawerOpen = false,
+  onCloseDrawer,
 }: {
   tripId: string;
   destination: string;
@@ -105,13 +117,19 @@ export function AiAssistant({
   busy: boolean;
   onApply: (operations: unknown[]) => Promise<void>;
   onSettings: () => void;
+  onLocate: (dayId: string | null, itemId?: string | null) => void;
   request: <T>(url: string, options?: RequestInit) => Promise<T>;
+  drawerOpen?: boolean;
+  onCloseDrawer?: () => void;
 }) {
   const [prompt, setPrompt] = useState("");
   const [thinking, setThinking] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const [expanded, setExpanded] = useState(false);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  const [proposalIssues, setProposalIssues] = useState<PreviewIssue[]>([]);
+  const [baseDays, setBaseDays] = useState<DiffDay[]>([]);
+  const [baseBudget, setBaseBudget] = useState<number | null>(null);
   const [confirmedPlan, setConfirmedPlan] = useState<Proposal | null>(null);
   const [job, setJob] = useState<AiJob | null>(null);
   const [messages, setMessages] = useState<Message[]>([
@@ -288,6 +306,50 @@ export function AiAssistant({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [messages, thinking, proposal, confirmedPlan]);
+
+  // 确认前自动检查：把预览交给服务端校验，定位到当天具体安排。
+  useEffect(() => {
+    let cancelled = false;
+    const loadIssues = async () => {
+      if (!proposal?.operations.length) {
+        if (!cancelled) setProposalIssues([]);
+        return;
+      }
+      try {
+        const { trip } = await request<{
+          trip: { revision: number; budgetTotal?: number | null; days?: DiffDay[] };
+        }>(`/api/trips/${tripId}`);
+        if (!cancelled) {
+          setBaseDays(trip.days || []);
+          setBaseBudget(trip.budgetTotal ?? null);
+        }
+        const result = await request<{ issues?: PreviewIssue[] }>(
+          `/api/trips/${tripId}/operations/preview`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              baseRevision: trip.revision,
+              idempotencyKey: crypto.randomUUID(),
+              operations: proposal.operations,
+            }),
+          },
+        );
+        if (!cancelled) setProposalIssues(result.issues || []);
+      } catch {
+        if (!cancelled) setProposalIssues([]);
+      }
+    };
+    void loadIssues();
+    return () => {
+      cancelled = true;
+    };
+  }, [proposal, tripId, request]);
+
+  const changeGroups = useMemo(
+    () => buildPreviewChanges(baseDays, proposal?.operations || [], baseBudget),
+    [baseDays, proposal, baseBudget],
+  );
+  const changeCount = proposal?.operations.length || 0;
 
   const ask = useCallback(
     async (
@@ -538,7 +600,10 @@ export function AiAssistant({
   };
 
   return (
-    <aside className={`ai-dock${expanded ? " expanded" : ""}`}>
+    <aside
+      className={`ai-dock${expanded ? " expanded" : ""}${drawerOpen ? " drawer-open" : ""}`}
+      aria-label="AI 助手"
+    >
       <header>
         <div className="dock-actions">
           <button
@@ -558,6 +623,7 @@ export function AiAssistant({
             <Sparkles aria-hidden="true" />
           </button>
           <button
+            className="dock-expand"
             onClick={() => setExpanded((value) => !value)}
             aria-label={expanded ? "收起 AI 侧边栏" : "展开 AI 侧边栏"}
             aria-pressed={expanded}
@@ -585,6 +651,16 @@ export function AiAssistant({
           >
             <Settings aria-hidden="true" />
           </button>
+          {onCloseDrawer && (
+            <button
+              className="dock-close"
+              onClick={onCloseDrawer}
+              aria-label="关闭 AI 助手"
+              title="关闭"
+            >
+              <X aria-hidden="true" />
+            </button>
+          )}
         </div>
       </header>
       <div className="chat-log" ref={chatLogRef} aria-live="polite">
@@ -720,19 +796,87 @@ export function AiAssistant({
           <section className="proposal">
             <div>
               <b>行程修改预览</b>
-              <span>{proposal.operations.length} 项变更</span>
+              <span>{changeCount} 项变更</span>
             </div>
-            {proposal.operations.length ? (
+            {changeCount ? (
               <>
                 <p>
-                  检查建议后确认，才会写入当前行程并生成新版本。需要回退时可打开左侧“版本历史”。
+                  点击任一变更或提示可跳到行程中对应安排；确认后才会写入当前行程并生成新版本。
                 </p>
-                <button onClick={() => void apply()} disabled={busy}>
-                  确认应用到行程
-                </button>
-                <button className="discard" onClick={() => setProposal(null)}>
-                  暂不应用
-                </button>
+                {changeGroups.length > 0 && (
+                  <div className="proposal-diff">
+                    {changeGroups.map((group) => (
+                      <div className="diff-group" key={group.dayId ?? "overall"}>
+                        <b>{group.dayLabel}</b>
+                        {group.changes.map((change) => (
+                          <button
+                            type="button"
+                            key={change.key}
+                            className={`diff-entry ${change.kind}`}
+                            onClick={() => onLocate(change.dayId, change.itemId)}
+                            title="跳到对应安排"
+                          >
+                            <span className={`change-badge ${change.kind}`}>
+                              {change.kind === "added"
+                                ? "新增"
+                                : change.kind === "removed"
+                                  ? "移除"
+                                  : "改动"}
+                            </span>
+                            <span className="diff-text">
+                              <span className="diff-title">{change.title}</span>
+                              <span className="diff-summary">{change.summary}</span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {proposalIssues.length > 0 && (
+                  <div className="proposal-issues">
+                    <b>自动检查发现 {proposalIssues.length} 处提示</b>
+                    <ul>
+                      {proposalIssues.map((issue, index) => (
+                        <li
+                          key={`${issue.code}-${index}`}
+                          className={issue.severity}
+                        >
+                          <button
+                            type="button"
+                            className="issue-jump"
+                            onClick={() =>
+                              onLocate(issue.dayId, issue.items[0]?.id)
+                            }
+                            title="跳到对应安排"
+                          >
+                            <span className="issue-where">
+                              {issue.date || `第 ${issue.dayIndex} 天`}
+                              {issue.items.length
+                                ? ` · ${issue.items.map((item) => item.title).join(" / ")}`
+                                : ""}
+                            </span>
+                            <p>{issue.message}</p>
+                            {issue.basis && (
+                              <small className={`issue-basis ${issue.basis.kind}`}>
+                                {issue.basis.label}
+                              </small>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    <button
+                      className="fix-conflicts"
+                      disabled={thinking || busy}
+                      onClick={() =>
+                        void ask(buildConflictFixPrompt(proposalIssues), "plan")
+                      }
+                    >
+                      让 AI 只修复这些冲突
+                    </button>
+                  </div>
+                )}
               </>
             ) : (
               <p>当前行程不需要修改，你可以继续提出更具体的要求。</p>
@@ -740,6 +884,24 @@ export function AiAssistant({
           </section>
         )}
       </div>
+      {changeCount > 0 && (
+        <div className="proposal-apply-bar">
+          <button
+            className="apply"
+            onClick={() => void apply()}
+            disabled={busy}
+          >
+            {busy ? "正在应用…" : `应用变更（${changeCount}）`}
+          </button>
+          <button
+            className="discard"
+            onClick={() => setProposal(null)}
+            disabled={busy}
+          >
+            暂不应用
+          </button>
+        </div>
+      )}
       <form className="chat-composer" onSubmit={submit}>
         <div className="composer-field">
           <textarea
