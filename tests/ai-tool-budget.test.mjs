@@ -28,7 +28,9 @@ test("AI jobs still bound model context size", () => {
 });
 
 test("AI jobs reuse duplicate tool calls without removing available tools", () => {
-  assert.match(jobs, /cached\.set\(callSignature\(call\), toolResult\.content\)/);
+  assert.match(jobs, /buildToolCache\(context\)/);
+  assert.match(jobs, /checkpointToolResult\(db, jobId, callSignature\(call\)/);
+  assert.match(jobs, /pendingToolResults: undefined/);
   assert.match(jobs, /复用本任务中相同参数的既有结果/);
   assert.match(jobs, /FINISH_RESEARCH_TOOL/);
   assert.match(jobs, /job\.stage === "finalizing_itinerary"/);

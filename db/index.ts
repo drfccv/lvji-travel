@@ -18,10 +18,7 @@ export function getSql() {
 }
 
 export function getDb() {
-  const database = drizzle(getSql(), { schema });
-  return Object.assign(database, {
-    async batch(statements: Array<PromiseLike<unknown>>) {
-      for (const statement of statements) await statement;
-    },
-  });
+  return drizzle(getSql(), { schema });
 }
+
+export type Database = ReturnType<typeof getDb>;

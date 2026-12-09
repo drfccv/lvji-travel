@@ -1,5 +1,29 @@
 import { z } from "zod";
 
+const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+const itemMetadata = z
+  .object({
+    imageUrl: z.string().url().max(2000).optional(),
+    poiId: z.string().max(200).optional(),
+    location: z.string().max(100).optional(),
+    address: z.string().max(500).optional(),
+    introduction: z.string().max(4000).optional(),
+    openingHours: z
+      .object({
+        open: timeOfDay.optional(),
+        close: timeOfDay.optional(),
+        lastEntry: timeOfDay.optional(),
+        source: z
+          .enum(["mcp_verified", "ai_generated", "unverified"])
+          .optional(),
+        verifiedAt: z.string().max(40).optional(),
+      })
+      .optional(),
+  })
+  .nullable()
+  .optional();
+
 const itemInput = z.object({
   id: z.string().uuid().optional(),
   dayId: z.string().uuid(),
@@ -12,16 +36,7 @@ const itemInput = z.object({
   sourceType: z
     .enum(["user_added", "ai_generated", "mcp_verified"])
     .default("user_added"),
-  metadata: z
-    .object({
-      imageUrl: z.string().url().max(2000).optional(),
-      poiId: z.string().max(200).optional(),
-      location: z.string().max(100).optional(),
-      address: z.string().max(500).optional(),
-      introduction: z.string().max(4000).optional(),
-    })
-    .nullable()
-    .optional(),
+  metadata: itemMetadata,
 });
 
 export const tripOperationSchema = z.discriminatedUnion("type", [
@@ -50,16 +65,7 @@ export const tripOperationSchema = z.discriminatedUnion("type", [
       durationMinutes: z.number().int().min(5).max(1440).optional(),
       notes: z.string().max(4000).optional(),
       cost: z.number().nonnegative().nullable().optional(),
-      metadata: z
-        .object({
-          imageUrl: z.string().url().max(2000).optional(),
-          poiId: z.string().max(200).optional(),
-          location: z.string().max(100).optional(),
-          address: z.string().max(500).optional(),
-          introduction: z.string().max(4000).optional(),
-        })
-        .nullable()
-        .optional(),
+      metadata: itemMetadata,
     }),
   }),
   z.object({ type: z.literal("lock_item"), itemId: z.string().uuid() }),

@@ -1,6 +1,5 @@
 import { count, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { executeStatements } from "@/db/execute-statements";
 import { tripDays, trips, tripVersions } from "@/db/schema";
 import { requireRequestUser } from "@/lib/auth/request-user";
 export async function GET(request: Request) {
@@ -105,18 +104,18 @@ export async function POST(request: Request) {
       revision: 1,
       days: days.map((day) => ({ ...day, items: [], routes: [] })),
     });
-    await executeStatements([
-      getDb().insert(trips).values(trip),
-      getDb().insert(tripDays).values(days),
-      getDb().insert(tripVersions).values({
+    await getDb().transaction(async (tx) => {
+      await tx.insert(trips).values(trip);
+      await tx.insert(tripDays).values(days);
+      await tx.insert(tripVersions).values({
         id: crypto.randomUUID(),
         tripId: id,
         revision: 1,
         label: "创建行程",
         snapshotJson: snapshot,
         createdBy: user.id,
-      }),
-    ]);
+      });
+    });
     return Response.json(
       { trip: { ...trip, constraints, revision: 1, days } },
       { status: 201 },

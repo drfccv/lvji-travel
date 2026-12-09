@@ -16,18 +16,18 @@ FROM node:24-alpine AS runner
 WORKDIR /app
 RUN corepack enable
 
-# 只安装生产依赖 + drizzle-kit（运行时 push 需要）
+# 只安装生产依赖（迁移用 drizzle-orm 自带 migrator，无需 drizzle-kit）
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --prod && \
-    pnpm add -D drizzle-kit && \
     pnpm store prune
 
 # 从构建阶段复制产物（源码不进入最终镜像）
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/db ./db
-COPY --from=builder /app/drizzle.config.ts ./
+COPY --from=builder /app/drizzle ./drizzle
+COPY --from=builder /app/scripts/migrate.mjs ./scripts/migrate.mjs
 
 EXPOSE 4173
 
-CMD ["sh", "-c", "npx drizzle-kit push && exec pnpm start"]
+CMD ["sh", "-c", "node scripts/migrate.mjs && exec pnpm start"]

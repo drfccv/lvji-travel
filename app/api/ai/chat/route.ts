@@ -79,15 +79,13 @@ export async function POST(request: Request) {
     const envBase = process.env.AI_BASE_URL;
     const envKey = process.env.AI_API_KEY;
     const envModel = process.env.AI_MODEL;
-    let key: string, base: string, model: string;
+    let key: string, base: string;
     if (settings?.encryptedApiKey) {
       key = await decryptSecret(settings.encryptedApiKey);
       base = assertSafeMcpUrl(settings.baseUrl).toString().replace(/\/$/, "");
-      model = settings.model;
     } else if (envBase && envKey && envModel) {
       key = envKey;
       base = assertSafeMcpUrl(envBase).toString().replace(/\/$/, "");
-      model = envModel;
     } else {
       return Response.json({ error: "请先在设置中保存 AI 模型与 API Key，或在环境变量中配置 AI_BASE_URL / AI_API_KEY / AI_MODEL" }, { status: 400 });
     }

@@ -1,7 +1,7 @@
 import { aiJobs } from "@/db/schema";
 import type { JobContext } from "./planner";
 
-const timestampMs = (value: string | Date) => {
+export const timestampMs = (value: string | Date) => {
   if (value instanceof Date) return value.getTime();
   const normalized = value
     .replace(" ", "T")

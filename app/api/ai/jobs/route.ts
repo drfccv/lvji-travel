@@ -60,6 +60,7 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     const id = crypto.randomUUID();
+    const origin = new URL(request.url).origin;
     const contextJson = JSON.stringify({
       mode: body.mode,
       responseKind: body.responseKind,
@@ -67,6 +68,7 @@ export async function POST(request: Request) {
       confirmedAnswer: body.confirmedAnswer,
       confirmedTrace: body.confirmedTrace || [],
       conversation: body.conversation || [],
+      origin,
     });
     await getDb()
       .insert(aiJobs)
@@ -83,7 +85,6 @@ export async function POST(request: Request) {
       await getDb().select().from(aiJobs).where(eq(aiJobs.id, id)).limit(1)
     )[0];
     const auth = requestIdentityHeaders(request);
-    const origin = new URL(request.url).origin;
     after(() => runAiJobLoop(id, user.id, auth, origin));
     return Response.json({ job: publicAiJob(job) }, { status: 202 });
   } catch (error) {

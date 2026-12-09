@@ -1,10 +1,16 @@
 "use client";
 
 import { applyOperations, type TripOperation } from "@/lib/trips/operations";
+import { validateTripSnapshot } from "@/lib/trips/validate";
+import {
+  publicSharePayload,
+  type ShareTripInput,
+} from "@/lib/trips/share-payload";
 import { demoJobSeeds, demoTripSeeds } from "@/lib/demo-seeds.generated";
 
 const TRIPS_KEY = "lvji-current-trips-demo-v2";
 const JOBS_KEY = "lvji-current-conversations-demo-v2";
+const SHARES_KEY = "lvji-share-links-demo-v1";
 
 type Json = Record<string, unknown>;
 type DemoJob = {
@@ -74,6 +80,76 @@ function seedJobs(allTrips: Json[]): DemoJob[] {
 const jobs = () => read<DemoJob[]>(JOBS_KEY, seedJobs(trips()));
 const writeJobs = (value: DemoJob[]) =>
   localStorage.setItem(JOBS_KEY, JSON.stringify(value));
+
+type DemoShareLink = {
+  id: string;
+  tripId: string;
+  token: string;
+  createdAt: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+};
+const shares = () => read<DemoShareLink[]>(SHARES_KEY, []);
+const writeShares = (value: DemoShareLink[]) =>
+  localStorage.setItem(SHARES_KEY, JSON.stringify(value));
+
+type DemoFormatItem = {
+  id: string;
+  startTime: string;
+  durationMinutes: number;
+  locked?: boolean;
+};
+type DemoFormatDay = { id: string; items?: DemoFormatItem[] };
+
+const minutesOf = (time: string) => {
+  const [hours, minutes] = time.split(":").map(Number);
+  return (hours || 0) * 60 + (minutes || 0);
+};
+const timeOf = (minutes: number) =>
+  `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+
+/**
+ * Demo 的 format 任务：基于当前行程生成确定性的示例变更，
+ * 让「确认方案 → 逐日对照预览 → 应用」在纯本地也能完整走通。
+ * 规则：延长当天最后一个未锁定安排的时长，并在夜间空档新增一项体验。
+ */
+function demoFormatOperations(trip: Json | undefined): TripOperation[] {
+  const days = ((trip?.days as DemoFormatDay[]) || []).filter(
+    (day) => day.items?.length,
+  );
+  const target = days[0];
+  if (!target) return [];
+  const ordered = [...(target.items || [])].sort(
+    (a, b) => minutesOf(a.startTime) - minutesOf(b.startTime),
+  );
+  const last = [...ordered].reverse().find((item) => !item.locked);
+  if (!last) return [];
+  const extended = Math.min(1440, Number(last.durationMinutes || 0) + 30);
+  const operations: TripOperation[] = [
+    {
+      type: "update_item",
+      itemId: last.id,
+      patch: { durationMinutes: extended },
+    },
+  ];
+  const start = minutesOf(last.startTime) + extended + 30;
+  if (start + 60 <= 23 * 60 + 59) {
+    operations.push({
+      type: "add_item",
+      item: {
+        dayId: target.id,
+        type: "体验",
+        title: "夜色漫步 · 自由探索",
+        startTime: timeOf(start),
+        durationMinutes: 60,
+        notes: "Demo 示例新增：应用变更后才会写入行程。",
+        cost: 0,
+        sourceType: "ai_generated",
+      },
+    });
+  }
+  return operations;
+}
 
 function aiReply(prompt: string, destination: string) {
   if (/预算|费用|省钱/.test(prompt))
@@ -153,6 +229,20 @@ export async function demoApi<T>(
     const tripId = url.pathname.split("/")[3];
     return { trip: all.find((item) => item.id === tripId) } as T;
   }
+  if (url.pathname.endsWith("/operations/preview") && method === "POST") {
+    const tripId = url.pathname.split("/")[3];
+    const trip = all.find((item) => item.id === tripId);
+    const preview = applyOperations(
+      trip as Parameters<typeof applyOperations>[0],
+      body.operations as TripOperation[],
+    );
+    return {
+      preview,
+      summary: "Demo 预览",
+      issues: validateTripSnapshot(preview as unknown as Parameters<typeof validateTripSnapshot>[0]),
+      requiresConfirmation: true,
+    } as T;
+  }
   if (url.pathname.endsWith("/operations/apply") && method === "POST") {
     const tripId = url.pathname.split("/")[3];
     const index = all.findIndex((item) => item.id === tripId);
@@ -178,6 +268,61 @@ export async function demoApi<T>(
       ],
     } as T;
   }
+  if (url.pathname.endsWith("/share") && method === "GET") {
+    const tripId = url.pathname.split("/")[3];
+    return {
+      links: shares().filter((link) => link.tripId === tripId),
+    } as T;
+  }
+  if (url.pathname.endsWith("/share") && method === "POST") {
+    const tripId = url.pathname.split("/")[3];
+    const days = Math.min(90, Math.max(1, Number(body.expiresInDays) || 7));
+    const link: DemoShareLink = {
+      id: id(),
+      tripId,
+      token: id(),
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + days * 86400000).toISOString(),
+      revokedAt: null,
+    };
+    writeShares([link, ...shares()]);
+    return {
+      link: {
+        id: link.id,
+        createdAt: link.createdAt,
+        expiresAt: link.expiresAt,
+        revokedAt: null,
+      },
+      token: link.token,
+    } as T;
+  }
+  if (url.pathname.endsWith("/share") && method === "DELETE") {
+    const tripId = url.pathname.split("/")[3];
+    const linkId =
+      url.searchParams.get("linkId") || String(body.linkId || "");
+    writeShares(
+      shares().map((link) =>
+        link.id === linkId && link.tripId === tripId
+          ? { ...link, revokedAt: new Date().toISOString() }
+          : link,
+      ),
+    );
+    return { ok: true } as T;
+  }
+  const shareMatch = url.pathname.match(/^\/api\/share\/([^/]+)$/);
+  if (shareMatch && method === "GET") {
+    const link = shares().find((entry) => entry.token === shareMatch[1]);
+    const expired = link?.expiresAt
+      ? Date.parse(link.expiresAt) <= Date.now()
+      : false;
+    if (!link || link.revokedAt || expired)
+      throw new Error("SHARE_LINK_INVALID");
+    const trip = all.find((item) => item.id === link.tripId);
+    if (!trip) throw new Error("SHARE_LINK_INVALID");
+    return {
+      trip: publicSharePayload(trip as unknown as ShareTripInput),
+    } as T;
+  }
   if (url.pathname === "/api/ai/dispatch")
     return {
       action: /生成|规划|调整|修改/.test(String(body.message))
@@ -198,7 +343,6 @@ export async function demoApi<T>(
     return {} as T;
   }
   if (url.pathname === "/api/ai/jobs" && method === "POST") {
-    const trip = all.find((item) => item.id === body.tripId);
     const now = new Date().toISOString();
     const job: DemoJob = {
       id: id(),
@@ -242,9 +386,16 @@ export async function demoApi<T>(
         title: "示例回复已生成",
       },
     ];
+    const operations =
+      current.mode === "format" ? demoFormatOperations(trip) : [];
     current.result = {
-      message: aiReply(current.prompt, String(trip?.destination || "目的地")),
-      operations: [],
+      message:
+        current.mode === "format"
+          ? operations.length
+            ? `已把确认的方案转换为 ${operations.length} 项示例变更（Demo 本地模拟）。请在预览中逐日核对，确认后才会写入行程。`
+            : "当前行程还没有可调整的安排，先在对话中告诉我你的想法，再生成变更预览。"
+          : aiReply(current.prompt, String(trip?.destination || "目的地")),
+      operations,
     };
     writeJobs(allJobs);
     return { job: current } as T;
@@ -256,4 +407,5 @@ export async function demoApi<T>(
 export function resetDemoData() {
   localStorage.setItem(TRIPS_KEY, JSON.stringify(seeds()));
   localStorage.removeItem(JOBS_KEY);
+  localStorage.removeItem(SHARES_KEY);
 }

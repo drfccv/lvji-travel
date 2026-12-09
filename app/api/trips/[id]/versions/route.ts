@@ -1,7 +1,66 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { itineraryItems, tripOperations, trips, tripVersions } from "@/db/schema";
+import { trips, tripVersions } from "@/db/schema";
 import { requireRequestUser } from "@/lib/auth/request-user";
 import { apiError } from "@/lib/http/api-error";
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) { try { const user = await requireRequestUser(request); const { id } = await context.params; const owned = await getDb().select({ id: trips.id }).from(trips).where(and(eq(trips.id, id), eq(trips.userId, user.id))).limit(1); if (!owned.length) throw new Error("TRIP_NOT_FOUND"); const versions = await getDb().select({ id: tripVersions.id, revision: tripVersions.revision, label: tripVersions.label, createdAt: tripVersions.createdAt }).from(tripVersions).where(eq(tripVersions.tripId, id)).orderBy(desc(tripVersions.revision)); return Response.json({ versions }); } catch (error) { return apiError(error, "VERSIONS_READ_FAILED"); } }
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) { try { const user = await requireRequestUser(request); const { id } = await context.params; const body = await request.json() as { versionId?: string; baseRevision?: number }; const db = getDb(); const current = (await db.select().from(trips).where(and(eq(trips.id, id), eq(trips.userId, user.id))).limit(1))[0]; if (!current) throw new Error("TRIP_NOT_FOUND"); if (current.revision !== body.baseRevision) throw new Error("REVISION_CONFLICT"); const version = (await db.select().from(tripVersions).where(and(eq(tripVersions.id, body.versionId || ""), eq(tripVersions.tripId, id))).limit(1))[0]; if (!version) throw new Error("VERSION_NOT_FOUND"); const snapshot = JSON.parse(version.snapshotJson) as { budgetTotal?: number | null; days?: Array<{ id: string; items?: Array<Record<string, unknown>> }> }; const nextRevision = current.revision + 1; const values = (snapshot.days || []).flatMap(day => (day.items || []).map((item, position) => ({ id: String(item.id || crypto.randomUUID()), tripId: id, dayId: day.id, placeId: typeof item.placeId === "string" ? item.placeId : null, type: String(item.type || "自由活动"), title: String(item.title || "未命名安排"), startTime: String(item.startTime || "09:00"), durationMinutes: Number(item.durationMinutes || 60), position, notes: String(item.notes || ""), locked: Boolean(item.locked), lockTime: Boolean(item.lockTime), sourceType: String(item.sourceType || "user_added"), cost: item.cost == null ? null : Number(item.cost), metadataJson: JSON.stringify(item.metadata || {}) }))); const chunks = Array.from({ length: Math.ceil(values.length / 5) }, (_, index) => values.slice(index * 5, index * 5 + 5)); const restored = { ...snapshot, ...current, revision: nextRevision, budgetTotal: snapshot.budgetTotal ?? null, days: snapshot.days || [] }; const label = `回退至版本 ${version.revision}`; await db.batch([db.delete(itineraryItems).where(eq(itineraryItems.tripId, id)), ...chunks.map(chunk => db.insert(itineraryItems).values(chunk)), db.update(trips).set({ revision: nextRevision, budgetTotal: snapshot.budgetTotal ?? null, updatedAt: new Date().toISOString() }).where(and(eq(trips.id, id), eq(trips.revision, current.revision))), db.insert(tripVersions).values({ id: crypto.randomUUID(), tripId: id, revision: nextRevision, label, snapshotJson: JSON.stringify(restored), createdBy: user.id }), db.insert(tripOperations).values({ id: crypto.randomUUID(), tripId: id, baseRevision: current.revision, resultRevision: nextRevision, status: "applied", summary: label, operationsJson: JSON.stringify([{ type: "restore_version", versionId: version.id }]), idempotencyKey: crypto.randomUUID(), createdBy: user.id })] as Parameters<typeof db.batch>[0]); const { loadTrip } = await import("@/lib/trips/serialize"); return Response.json({ trip: await loadTrip(id), summary: label }); } catch (error) { return apiError(error, "VERSION_RESTORE_FAILED"); } }
+import { restoreTripVersion } from "@/lib/trips/commit";
+import { loadTrip } from "@/lib/trips/serialize";
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const user = await requireRequestUser(request);
+    const { id } = await context.params;
+    const owned = await getDb()
+      .select({ id: trips.id })
+      .from(trips)
+      .where(and(eq(trips.id, id), eq(trips.userId, user.id)))
+      .limit(1);
+    if (!owned.length) throw new Error("TRIP_NOT_FOUND");
+    const versions = await getDb()
+      .select({
+        id: tripVersions.id,
+        revision: tripVersions.revision,
+        label: tripVersions.label,
+        createdAt: tripVersions.createdAt,
+      })
+      .from(tripVersions)
+      .where(eq(tripVersions.tripId, id))
+      .orderBy(desc(tripVersions.revision));
+    return Response.json({ versions });
+  } catch (error) {
+    return apiError(error, "VERSIONS_READ_FAILED");
+  }
+}
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const user = await requireRequestUser(request);
+    const { id } = await context.params;
+    const body = (await request.json()) as {
+      versionId?: string;
+      baseRevision?: number;
+    };
+    if (!body.versionId || typeof body.baseRevision !== "number")
+      return Response.json({ error: "RESTORE_INPUT_INVALID" }, { status: 400 });
+    const outcome = await restoreTripVersion(getDb(), {
+      tripId: id,
+      userId: user.id,
+      baseRevision: body.baseRevision,
+      versionId: body.versionId,
+    });
+    if (outcome.kind === "conflict")
+      return Response.json(
+        { error: "REVISION_CONFLICT", currentRevision: outcome.currentRevision },
+        { status: 409 },
+      );
+    return Response.json({ trip: await loadTrip(id), summary: outcome.summary });
+  } catch (error) {
+    return apiError(error, "VERSION_RESTORE_FAILED");
+  }
+}

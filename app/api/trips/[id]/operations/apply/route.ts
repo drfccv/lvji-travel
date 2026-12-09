@@ -1,8 +1,40 @@
-import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { itineraryItems, tripOperations, trips, tripVersions } from "@/db/schema";
 import { requireRequestUser } from "@/lib/auth/request-user";
 import { apiError } from "@/lib/http/api-error";
-import { applyOperations, operationRequestSchema, operationSummary, type TripSnapshot } from "@/lib/trips/operations";
+import { applyTripOperations } from "@/lib/trips/commit";
+import { operationRequestSchema } from "@/lib/trips/operations";
 import { loadTrip } from "@/lib/trips/serialize";
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) { try { const user = await requireRequestUser(request); const { id } = await context.params; const parsed = operationRequestSchema.safeParse(await request.json()); if (!parsed.success) return Response.json({ error: "OPERATION_INPUT_INVALID", issues: parsed.error.issues }, { status: 400 }); const db = getDb(); const prior = (await db.select().from(tripOperations).where(and(eq(tripOperations.tripId, id), eq(tripOperations.idempotencyKey, parsed.data.idempotencyKey))).limit(1))[0]; if (prior?.resultRevision) return Response.json({ trip: await loadTrip(id), idempotentReplay: true }); const current = await loadTrip(id); if (!current || current.userId !== user.id) throw new Error("TRIP_NOT_FOUND"); if (current.revision !== parsed.data.baseRevision) return Response.json({ error: "REVISION_CONFLICT", currentRevision: current.revision }, { status: 409 }); const result = applyOperations(current as unknown as TripSnapshot, parsed.data.operations); const now = new Date().toISOString(); const itemValues = result.days.flatMap(day => day.items.map(item => ({ id: String(item.id), tripId: id, dayId: day.id, placeId: typeof item.placeId === "string" ? item.placeId : null, type: String(item.type), title: String(item.title), startTime: String(item.startTime), durationMinutes: Number(item.durationMinutes), position: item.position, notes: String(item.notes || ""), locked: Boolean(item.locked), lockTime: Boolean(item.lockTime), sourceType: String(item.sourceType || "user_added"), cost: item.cost == null ? null : Number(item.cost), metadataJson: JSON.stringify(item.metadata || {}) }))); const summary = operationSummary(parsed.data.operations); const chunks = Array.from({ length: Math.ceil(itemValues.length / 5) }, (_, index) => itemValues.slice(index * 5, index * 5 + 5)); const statements = [db.delete(itineraryItems).where(eq(itineraryItems.tripId, id)), ...chunks.map(chunk => db.insert(itineraryItems).values(chunk)), db.update(trips).set({ revision: result.revision, budgetTotal: result.budgetTotal ?? null, updatedAt: now }).where(and(eq(trips.id, id), eq(trips.userId, user.id), eq(trips.revision, current.revision))), db.insert(tripVersions).values({ id: crypto.randomUUID(), tripId: id, revision: result.revision, label: summary, snapshotJson: JSON.stringify(result), createdBy: user.id }), db.insert(tripOperations).values({ id: crypto.randomUUID(), tripId: id, baseRevision: current.revision, resultRevision: result.revision, status: "applied", summary, operationsJson: JSON.stringify(parsed.data.operations), idempotencyKey: parsed.data.idempotencyKey, createdBy: user.id })]; await db.batch(statements as Parameters<typeof db.batch>[0]); return Response.json({ trip: await loadTrip(id), summary }); } catch (error) { return apiError(error, "OPERATION_APPLY_FAILED"); } }
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const user = await requireRequestUser(request);
+    const { id } = await context.params;
+    const parsed = operationRequestSchema.safeParse(await request.json());
+    if (!parsed.success)
+      return Response.json(
+        { error: "OPERATION_INPUT_INVALID", issues: parsed.error.issues },
+        { status: 400 },
+      );
+    const outcome = await applyTripOperations(getDb(), {
+      tripId: id,
+      userId: user.id,
+      baseRevision: parsed.data.baseRevision,
+      idempotencyKey: parsed.data.idempotencyKey,
+      operations: parsed.data.operations,
+    });
+    if (outcome.kind === "conflict")
+      return Response.json(
+        { error: "REVISION_CONFLICT", currentRevision: outcome.currentRevision },
+        { status: 409 },
+      );
+    const trip = await loadTrip(id);
+    if (outcome.kind === "replay")
+      return Response.json({ trip, idempotentReplay: true });
+    return Response.json({ trip, summary: outcome.summary });
+  } catch (error) {
+    return apiError(error, "OPERATION_APPLY_FAILED");
+  }
+}

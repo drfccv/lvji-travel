@@ -13,6 +13,8 @@
     "preview:pages": "node scripts/preview-pages.mjs",
     "start": "next start --hostname 0.0.0.0 --port 4173",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:db": "node --import ./tests/helpers/register.mjs --test --test-concurrency=1 tests/db/*.test.mjs",
+    "typecheck": "tsc --noEmit",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern work --ignore-pattern outputs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",

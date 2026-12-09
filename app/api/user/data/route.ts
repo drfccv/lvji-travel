@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { executeStatements } from "@/db/execute-statements";
 import { aiSettings, mcpCallLogs, mcpServers, trips } from "@/db/schema";
 import { requireRequestUser } from "@/lib/auth/request-user";
 
@@ -14,12 +13,12 @@ export async function DELETE(request: Request) {
     if (body.scope === "trips")
       await db.delete(trips).where(eq(trips.userId, user.id));
     else
-      await executeStatements([
-        db.delete(trips).where(eq(trips.userId, user.id)),
-        db.delete(mcpServers).where(eq(mcpServers.userId, user.id)),
-        db.delete(mcpCallLogs).where(eq(mcpCallLogs.userId, user.id)),
-        db.delete(aiSettings).where(eq(aiSettings.userId, user.id)),
-      ]);
+      await db.transaction(async (tx) => {
+        await tx.delete(trips).where(eq(trips.userId, user.id));
+        await tx.delete(mcpServers).where(eq(mcpServers.userId, user.id));
+        await tx.delete(mcpCallLogs).where(eq(mcpCallLogs.userId, user.id));
+        await tx.delete(aiSettings).where(eq(aiSettings.userId, user.id));
+      });
     return Response.json({ ok: true, scope: body.scope });
   } catch (error) {
     return Response.json(

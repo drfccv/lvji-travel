@@ -15,6 +15,11 @@ import {
 import { looksLikePlanCandidate } from "./dispatch";
 import { compactToolEvidence } from "./evidence";
 import {
+  buildToolCache,
+  callSignature,
+  checkpointToolResult,
+} from "./job-checkpoint";
+import {
   selectFormatResearchTools,
   selectRelevantTools,
 } from "./tool-selection";
@@ -42,10 +47,6 @@ const FINISH_RESEARCH_TOOL = {
     },
   },
 };
-
-const callSignature = (call: {
-  function: { name: string; arguments: string };
-}) => `${call.function.name}:${call.function.arguments}`;
 
 const trimToolHistory = <T extends { role: string; content: string | null }>(
   history: T[],
@@ -313,22 +314,7 @@ export async function advanceAiJob(
         0,
         remainingFormatCalls,
       );
-      const cached = new Map<string, string>();
-      for (let index = 0; index < (context.history || []).length; index++) {
-        const message = (context.history || [])[index];
-        if (message.role !== "assistant" || !message.tool_calls?.length) continue;
-        for (const call of message.tool_calls) {
-          const toolResult = (context.history || [])
-            .slice(index + 1)
-            .find(
-              (candidate) =>
-                candidate.role === "tool" &&
-                candidate.tool_call_id === call.id,
-            );
-          if (toolResult?.content)
-            cached.set(callSignature(call), toolResult.content);
-        }
-      }
+      const cached = buildToolCache(context);
       const freshBySignature = new Map<string, (typeof requestedCalls)[number]>();
       for (const call of requestedCalls) {
         const signature = callSignature(call);
@@ -342,6 +328,13 @@ export async function advanceAiJob(
         request,
         catalog,
         [...freshBySignature.values()],
+        async (call, output) => {
+          if (output.trace?.status !== "success") return;
+          await checkpointToolResult(db, jobId, callSignature(call), {
+            content: output.content,
+            trace: output.trace,
+          }).catch(() => undefined);
+        },
       );
       const freshContent = new Map<string, string>();
       const freshOutputById = new Map(
@@ -411,6 +404,7 @@ export async function advanceAiJob(
         history,
         toolMessages,
         round: (context.round || 0) + 1,
+        pendingToolResults: undefined,
         events: [...(context.events || []), ...toolEvents],
         trace: [
           ...(context.trace || []),
@@ -710,13 +704,28 @@ export async function advanceAiJob(
           ? error.message
           : "AI_JOB_STAGE_FAILED";
     if (attempts <= 2) {
+      const latestRow = (
+        await db
+          .select({ contextJson: aiJobs.contextJson })
+          .from(aiJobs)
+          .where(eq(aiJobs.id, jobId))
+          .limit(1)
+      )[0];
+      const latestPending = latestRow
+        ? (JSON.parse(latestRow.contextJson || "{}") as JobContext)
+            .pendingToolResults
+        : undefined;
       await db
         .update(aiJobs)
         .set({
           status: "queued",
           attempts,
           error: `${message}，正在重试当前阶段（${attempts}/2）`,
-          contextJson: JSON.stringify({ ...context, lastStageError: message }),
+          contextJson: JSON.stringify({
+            ...context,
+            ...(latestPending ? { pendingToolResults: latestPending } : {}),
+            lastStageError: message,
+          }),
           updatedAt: new Date().toISOString(),
         })
         .where(and(eq(aiJobs.id, jobId), eq(aiJobs.status, "running")));
@@ -738,7 +747,28 @@ export async function advanceAiJob(
   }
 }
 
+const activeJobLoops = new Map<string, Promise<void>>();
+
+/** 当前进程内是否有该任务的执行循环（供服务端恢复时去重）。 */
+export const isJobLoopActive = (jobId: string) => activeJobLoops.has(jobId);
+
 export async function runAiJobLoop(
+  jobId: string,
+  userId: string,
+  auth: Record<string, string>,
+  origin: string,
+) {
+  if (activeJobLoops.has(jobId)) return;
+  const loop = runAiJobLoopInner(jobId, userId, auth, origin);
+  activeJobLoops.set(jobId, loop);
+  try {
+    await loop;
+  } finally {
+    activeJobLoops.delete(jobId);
+  }
+}
+
+async function runAiJobLoopInner(
   jobId: string,
   userId: string,
   auth: Record<string, string>,
