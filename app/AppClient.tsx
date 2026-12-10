@@ -918,17 +918,7 @@ export default function App() {
             >
               ← 返回全部行程
             </button>
-            <div className="trip-title-row">
-              <h1>{trip.title}</h1>
-              <button
-                className="share-inline"
-                onClick={openShare}
-                title="分享给同行人"
-              >
-                <Share2 aria-hidden="true" />
-                <span>分享给同行人</span>
-              </button>
-            </div>
+            <h1>{trip.title}</h1>
             <p>
               {trip.startDate
                 ? `${fmt(trip.startDate)} — ${fmt(trip.endDate)}`
@@ -937,6 +927,14 @@ export default function App() {
                 ? ` · ${trip.constraints.travelers} 人`
                 : ""}
             </p>
+            <button
+              className="share-inline"
+              onClick={openShare}
+              title="分享给同行人"
+            >
+              <Share2 aria-hidden="true" />
+              <span>分享给同行人</span>
+            </button>
             <div className="metric">
               <span>已规划费用</span>
               <b>{money(totalCost, trip.currency)}</b>

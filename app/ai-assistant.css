@@ -978,22 +978,12 @@
   }
 }
 
-/* 标题旁分享入口 + 更多操作收纳 */
-.trip-title-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-.trip-title-row h1 {
-  min-width: 0;
-}
+/* 分享入口：标题与元信息下方独立行，避免窄侧栏挤压标题换行 + 更多操作收纳 */
 .share-inline {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex: 0 0 auto;
-  margin-top: 10px;
+  margin-top: 12px;
   border: 1px solid color-mix(in srgb, var(--green) 30%, var(--line));
   background: color-mix(in srgb, var(--green) 7%, var(--card));
   color: var(--green);
