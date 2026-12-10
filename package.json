@@ -21,27 +21,28 @@
     "db:push": "drizzle-kit push"
   },
   "dependencies": {
-    "drizzle-orm": "0.45.2",
-    "lucide-react": "^1.25.0",
-    "next": "16.2.6",
-    "postgres": "^3.4.7",
-    "react": "19.2.6",
-    "react-dom": "19.2.6",
+    "drizzle-orm": "0.45.4",
+    "lucide-react": "^1.89.0",
+    "next": "16.5.1",
+    "postgres": "^4.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "4.2.1",
-    "@types/node": "22.19.19",
-    "@types/react": "19.2.14",
-    "@types/react-dom": "19.2.3",
-    "drizzle-kit": "0.31.10",
-    "eslint": "9.39.4",
-    "eslint-config-next": "16.2.6",
-    "react-server-dom-webpack": "19.2.6",
-    "tailwindcss": "4.2.1",
-    "typescript": "5.9.3"
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "drizzle-kit": "0.31.11",
+    "eslint": "10.16.0",
+    "eslint-config-next": "16.5.1",
+    "react-server-dom-webpack": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "type": "module"
 }
