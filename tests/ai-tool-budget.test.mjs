@@ -11,11 +11,10 @@ const planner = readFileSync(
   "utf8",
 );
 
-test("conversation research remains uncapped while format detail lookup is bounded", () => {
-  assert.doesNotMatch(jobs, /const MAX_TOOL_ROUNDS/);
-  assert.doesNotMatch(jobs, /const MAX_TOOL_CALLS/);
-  assert.doesNotMatch(jobs, /MAX_CALLS_PER_ROUND/);
-  assert.doesNotMatch(jobs, /MCP_TOOL_BUDGET_EXHAUSTED/);
+test("conversation research is bounded by a round cap while format keeps its own budget", () => {
+  assert.match(jobs, /CONVERSATION_MAX_TOOL_ROUNDS = 8/);
+  assert.match(jobs, /conversationResearchComplete\(mode, context\.round \|\| 0\)/);
+  assert.match(jobs, /轮上限，基于已有资料总结/);
   assert.match(jobs, /FORMAT_MAX_TOOL_ROUNDS = 4/);
   assert.match(jobs, /FORMAT_MAX_TOOL_CALLS = 24/);
   assert.match(jobs, /mode === "format"/);

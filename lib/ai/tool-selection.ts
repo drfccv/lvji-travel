@@ -16,7 +16,7 @@ const categoryRules: Array<{ task: RegExp; tool: RegExp }> = [
   },
   {
     task: /火车|高铁|动车|车票|铁路|train|rail|ticket/i,
-    tool: /火车|高铁|动车|车票|铁路|train|rail|ticket/i,
+    tool: /火车|高铁|动车|车票|铁路|车站|train|rail|ticket|station/i,
   },
   {
     task: /景点|行程|旅行|旅游|规划|攻略|介绍|历史|人文|attraction|itinerary|travel|guide/i,

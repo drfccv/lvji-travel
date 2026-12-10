@@ -740,6 +740,11 @@ export async function systemFor(
       cost: item.cost,
       locked: item.locked,
       sourceType: item.sourceType,
+      // format 阶段暴露已有元数据：供模型判断介绍/图片缺口，
+      // 并在 update_item 整体替换 metadata 时无损带入已有字段。
+      ...(mode === "format" && item.metadata
+        ? { metadata: item.metadata }
+        : {}),
     })),
   }));
   const tripData = JSON.stringify({
@@ -768,11 +773,11 @@ export async function systemFor(
   const empty = days.every((day) => day.items.length === 0);
   return `你是行程结构化执行器。你的主要任务不是重新思考或重新规划，而是把用户已经确认的文字方案准确转换为行程 operations。已确认方案中的日期、地点、顺序、时间、交通与取舍是权威内容；不得擅自替换地点、增加无关安排、改变节奏或重新做可行性评审。${budgetGuidance}
 工具查询只允许由重点景点的“介绍或图片缺口”驱动：
-1. 只补充确认方案中重点景点尚缺少的可靠简介或直接对应图片。核心景点简介不足时可使用网页搜索或正文读取工具补充历史人文、核心看点和实用游览提示，目标约 150–300 字；优先让每天至少一个核心景点拥有可靠主图。
+1. 只补充确认方案中重点景点尚缺少的可靠简介或直接对应图片；缺口以当前行程的 metadata 为准：metadata.introduction 非空即已有简介，metadata.imageUrl 非空即已有主图，不得重复查询或替换。核心景点简介不足时可使用网页搜索或正文读取工具补充历史人文、核心看点和实用游览提示，目标约 150–300 字；优先让每天至少一个核心景点拥有可靠主图。
 2. 严禁在本阶段查询路线、距离、通勤时间、地址、坐标、POI ID、天气、酒店、餐厅、航班、火车票或其他信息；这些内容必须完全依据已确认方案转换。
 3. 不得为了丰富内容逐个查询普通地点，不得重复核验已有可靠介绍或图片，不得搜索、比价、替换或扩展任何候选。
 4. 能在同一轮确定的重点景点应合并查询；介绍和图片已经足够时立即调用 finish_research。
-搜索不到补充信息就省略，不得阻塞最终生成，不得用模型记忆冒充工具结果。最终必须只输出一个合法、完整的 json 对象，禁止 Markdown、代码围栏和额外文字。json 顶层格式示例：{"message":"已生成行程变更预览","operations":[{"type":"add_item","item":{"dayId":"必须替换为当前行程中的真实 dayId","type":"景点","title":"示例地点","startTime":"09:00","durationMinutes":120,"notes":"预约、集合点等行程信息","cost":0,"sourceType":"mcp_verified","metadata":{"introduction":"地点的历史人文、特色与评价","imageUrl":"工具返回的公开 HTTPS 图片 URL"}}}]}。operations 仅允许 add_item、remove_item、update_item、move_item、update_budget；新增项目必须包含 dayId、type、title、startTime(HH:mm)、durationMinutes、notes、cost、sourceType。严格区分 notes 与 metadata.introduction：notes 只记录预约、集合点、同行人、交通衔接等行程执行信息；景点或餐厅的历史人文、特色、推荐亮点和评价写入 metadata.introduction。若工具结果或确认方案提供了景点开放时间，写入对应项目 metadata.openingHours（open/close/lastEntry 为 HH:mm；工具核验过填 source=mcp_verified 并附 verifiedAt，方案估算填 ai_generated，未核实填 unverified），供确认前自动检查使用。输出 JSON 前必须逐项检查已确认方案：凡方案中某个地点已经紧邻展示了可靠 Markdown 图片，该地点写入 add_item 或 update_item 时必须把其中的 HTTPS URL 原样复制到 metadata.imageUrl，不得遗漏；不得把图片分配给其他地点。若本阶段工具返回更直接对应的地点图片，也应原样写入。每个项目最多一张主图，同一图片不得复用。metadata.imageUrl 必须与项目直接对应并原样保留；严禁猜测、拼接或改写 URL，没有可靠图片时必须省略 imageUrl。若工具结果含 POI ID、坐标、地址、评价或来源信息，可写入对应 metadata。使用工具核验的项目 sourceType="mcp_verified"，未核验的项目 sourceType="ai_generated"。不可修改 locked=true 项目，最多40项。${empty ? `当前行程为空，必须覆盖全部 ${days.length} 天且每天至少2项。` : "对照确认方案与现有行程：保留仍需要的安排；同一安排发生变化时优先 update_item 或 move_item；确认方案已替换或不再需要的未锁定旧安排必须 remove_item；只为真正新增的安排使用 add_item，禁止重复追加。"} 当前行程：${tripData}\n已确认方案：${confirmedAnswer}`;
+搜索不到补充信息就省略，不得阻塞最终生成，不得用模型记忆冒充工具结果。最终必须只输出一个合法、完整的 json 对象，禁止 Markdown、代码围栏和额外文字。json 顶层格式示例：{"message":"已生成行程变更预览","operations":[{"type":"add_item","item":{"dayId":"必须替换为当前行程中的真实 dayId","type":"景点","title":"示例地点","startTime":"09:00","durationMinutes":120,"notes":"预约、集合点等行程信息","cost":0,"sourceType":"mcp_verified","metadata":{"introduction":"地点的历史人文、特色与评价","imageUrl":"工具返回的公开 HTTPS 图片 URL"}}}]}。operations 仅允许 add_item、remove_item、update_item、move_item、update_budget；新增项目必须包含 dayId、type、title、startTime(HH:mm)、durationMinutes、notes、cost、sourceType。严格区分 notes 与 metadata.introduction：notes 只记录预约、集合点、同行人、交通衔接等行程执行信息；景点或餐厅的历史人文、特色、推荐亮点和评价写入 metadata.introduction。若工具结果或确认方案提供了景点开放时间，写入对应项目 metadata.openingHours（open/close/lastEntry 为 HH:mm；工具核验过填 source=mcp_verified 并附 verifiedAt，方案估算填 ai_generated，未核实填 unverified），供确认前自动检查使用。输出 JSON 前必须逐项检查已确认方案：凡方案中某个地点已经紧邻展示了可靠 Markdown 图片，该地点写入 add_item 或 update_item 时必须把其中的 HTTPS URL 原样复制到 metadata.imageUrl，不得遗漏；不得把图片分配给其他地点。若本阶段工具返回更直接对应的地点图片，也应原样写入。每个项目最多一张主图，同一图片不得复用。patch.metadata 是整体替换而非合并：update_item 携带 metadata 时，必须把当前行程中已有的 imageUrl、openingHours、poiId、address 等需要保留的字段原样带入，只更新真正变化的字段。metadata.imageUrl 必须与项目直接对应并原样保留；严禁猜测、拼接或改写 URL，没有可靠图片时必须省略 imageUrl。若工具结果含 POI ID、坐标、地址、评价或来源信息，可写入对应 metadata。使用工具核验的项目 sourceType="mcp_verified"，未核验的项目 sourceType="ai_generated"。不可修改 locked=true 项目，最多40项。${empty ? `当前行程为空，必须覆盖全部 ${days.length} 天且每天至少2项。` : "对照确认方案与现有行程：保留仍需要的安排；同一安排发生变化时优先 update_item 或 move_item；确认方案已替换或不再需要的未锁定旧安排必须 remove_item；只为真正新增的安排使用 add_item，禁止重复追加。"} 当前行程：${tripData}\n已确认方案：${confirmedAnswer}`;
 }
 
 const priorities: Record<string, string[]> = {
@@ -784,6 +789,7 @@ const priorities: Record<string, string[]> = {
     "maps_geo",
     "maps_direction_transit_integrated",
     "maps_direction_walking",
+    "maps_direction_driving",
     "maps_distance",
   ],
   rollinggo: [
@@ -793,11 +799,20 @@ const priorities: Record<string, string[]> = {
     "searchAirports",
     "searchFlights",
   ],
+  // 上游 drfccv/mcp-server-12306 已全面改名（query-tickets 等）；
+  // 旧版实例的工具名保留在后方，两种部署都能获得正确排序。
   rail: [
-    "search_stations",
-    "get-current-date",
+    "query-tickets",
+    "search-stations",
+    "query-ticket-price",
+    "query-transfer",
+    "get-train-route-stations",
+    "get-train-no-by-train-code",
+    "get-current-time",
     "get-tickets",
+    "get-current-date",
     "get-train-route",
+    "search_stations",
   ],
   searxng: [
     "searxng_web_search",
@@ -829,33 +844,38 @@ export async function discover(request: Request) {
   const enabled = Object.values(all).filter(
     (c) => c.enabled && c.permission !== "deny" && c.endpoint,
   );
-  const results = await Promise.race([
-    Promise.allSettled(
-      enabled.map(async (config) => ({
-        config,
-        tools: await discoverTools(config),
-      })),
-    ),
-    new Promise<PromiseRejectedResult[]>((resolve) =>
-      setTimeout(
-        () =>
-          resolve(
-            enabled.map(() => ({
-              status: "rejected",
-              reason: new Error("MCP_DISCOVERY_TIMEOUT"),
-            })),
-          ),
-        15000,
-      ),
-    ),
-  ]);
+  // 15 秒总超时：到期 abort 底层请求，已完成的提供商保留结果。
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  let results: PromiseSettledResult<{
+    config: (typeof enabled)[number];
+    tools: Awaited<ReturnType<typeof discoverTools>>;
+  }>[];
+  try {
+    results = await Promise.allSettled(
+      enabled.map(async (config) => {
+        try {
+          return {
+            config,
+            tools: await discoverTools(config, { signal: controller.signal }),
+          };
+        } catch (error) {
+          if (controller.signal.aborted)
+            throw new Error("MCP_DISCOVERY_TIMEOUT");
+          throw error;
+        }
+      }),
+    );
+  } finally {
+    clearTimeout(timer);
+  }
   const catalog: CatalogItem[] = [];
   for (const result of results)
     if (result.status === "fulfilled")
       for (const tool of prioritized(
         result.value.config.name,
         result.value.tools,
-      ).slice(0, 8))
+      ).slice(0, 10))
         catalog.push({
           alias: `mcp_${catalog.length}`,
           providerId: result.value.config.id,

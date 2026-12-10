@@ -29,6 +29,12 @@ const MAX_TOOL_HISTORY_CHARS = 96000;
 const MODEL_AGENT_TIMEOUT_MS = 240000;
 const FORMAT_MAX_TOOL_ROUNDS = 4;
 const FORMAT_MAX_TOOL_CALLS = 24;
+const CONVERSATION_MAX_TOOL_ROUNDS = 8;
+/** conversation 模式实时查询是否已达轮次上限（纯函数，供单测）。 */
+export const conversationResearchComplete = (
+  mode: string | undefined,
+  round: number,
+) => mode === "conversation" && round >= CONVERSATION_MAX_TOOL_ROUNDS;
 const FINISH_RESEARCH_TOOL = {
   type: "function",
   function: {
@@ -207,7 +213,7 @@ export async function advanceAiJob(
             tools.length &&
             context.responseKind !== "reply" &&
             mode === "format"
-              ? `${system}\n本轮只允许为确认方案中的重点景点补充可靠介绍和直接对应图片。禁止查询路线、距离、坐标、天气、酒店、餐厅、交通票务或其他信息；已有介绍和图片足够时立即调用 finish_research。互不依赖且参数已知的地点应在同一轮一起查询。`
+              ? `${system}\n本轮只允许为确认方案中的重点景点补充可靠介绍和直接对应图片。当前行程中 metadata.introduction 或 metadata.imageUrl 已非空的项目视为已有资料，不得重复查询。禁止查询路线、距离、坐标、天气、酒店、餐厅、交通票务或其他信息；已有介绍和图片足够时立即调用 finish_research。互不依赖且参数已知的地点应在同一轮一起查询。`
               : tools.length && context.responseKind !== "reply"
                 ? `${system}\n本轮已经提供实时工具。生成或调整旅行方案时必须至少调用一个与用户需求直接相关的工具核验实时信息，不得跳过工具直接给出未经核验的完整方案。`
               : system,
@@ -454,6 +460,46 @@ export async function advanceAiJob(
           ],
         };
         nextStage = "finalizing_itinerary";
+      } else if (conversationResearchComplete(mode, context.round || 0)) {
+        const answer = await modelCall(
+          rt,
+          [
+            {
+              role: "system",
+              content: `${system}\n实时查询已达 ${CONVERSATION_MAX_TOOL_ROUNDS} 轮上限，不再提供工具。请基于已查询到的资料与当前行程，直接给出最终回复或可讨论的方案；未能核实的内容必须明确标注为估算，不得请求或描述任何后续工具调用。`,
+            },
+            ...(context.conversation || []),
+            { role: "user", content: job.prompt },
+            ...(context.history || []),
+          ],
+          [],
+          false,
+          MODEL_AGENT_TIMEOUT_MS,
+          undefined,
+          undefined,
+          false,
+          createStreamReporter(true),
+        );
+        nextContext = {
+          ...context,
+          events: [
+            ...(context.events || []),
+            {
+              kind: "assistant",
+              status: "completed",
+              title: `实时查询已达 ${CONVERSATION_MAX_TOOL_ROUNDS} 轮上限，基于已有资料总结`,
+            },
+          ],
+        };
+        result = {
+          message:
+            answer.content ||
+            "实时查询轮次已用尽，请基于已有资料查看方案，或告诉我还要怎样调整。",
+          operations: [],
+          requiresConfirmation: context.responseKind !== "reply",
+          mcpTrace: context.trace || [],
+          mcpAvailable: catalog.length > 0,
+        };
       } else {
       const relevantCatalog =
         mode === "format"
