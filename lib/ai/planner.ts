@@ -804,10 +804,18 @@ const priorities: Record<string, string[]> = {
     "maps_direction_driving",
     "maps_distance",
   ],
+  // RollingGo 酒店 MCP v2.3（2026-07-14 上线，2026-12 经魔搭官方页与发布文核对）：
+  // API Key 模式仅暴露前 3 个查询工具；后 4 个需 OAuth 2.0 深度集成
+  // （可经 authorization 头模式接入）。查询/锁价/订单概要优先，
+  // 预订支付工具排最后；机票端点工具名与参数枚举未变。
   rollinggo: [
     "searchHotels",
     "getHotelDetail",
     "getHotelSearchTags",
+    "hotelPriceConfirm",
+    "searchHotelOrders",
+    "getHotelOrderDetail",
+    "createHotelBookingWithPaymentURL",
     "searchAirports",
     "searchFlights",
   ],

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { callTool, discoverTools } from "../lib/mcp/gateway.ts";
+import { rollingGoDataWarnings } from "../lib/mcp/rollinggo.ts";
 
 /**
  * 网关行为测试：只 stub fetch 网络边界，握手 / 会话复用 / 版本协商 /
@@ -172,6 +173,33 @@ test("permission and RollingGo validation still run before any network call", as
     callTool({ ...config("dida"), id: "dida" }, "searchHotels", {}),
     /ROLLINGGO_HOTEL_SEARCH_INVALID/,
   );
+  await assert.rejects(
+    callTool({ ...config("dida-order"), id: "dida" }, "getHotelOrderDetail", {}),
+    /ROLLINGGO_ORDER_NO_REQUIRED/,
+  );
+});
+
+test("RollingGo v2.3 order and booking tools carry data warnings", () => {
+  assert.ok(
+    rollingGoDataWarnings("dida", "searchHotelOrders").some((warning) =>
+      warning.includes("getHotelOrderDetail"),
+    ),
+  );
+  assert.ok(
+    rollingGoDataWarnings("dida", "getHotelOrderDetail").some((warning) =>
+      warning.includes("敏感信息"),
+    ),
+  );
+  assert.ok(
+    rollingGoDataWarnings("dida", "createHotelBookingWithPaymentURL").some(
+      (warning) => warning.includes("真实预订"),
+    ),
+  );
+  assert.ok(
+    rollingGoDataWarnings("dida", "hotelPriceConfirm").some((warning) =>
+      warning.includes("时效性"),
+    ),
+  );
 });
 
 test("registry and planner stay aligned with current upstream tool names", () => {
@@ -182,6 +210,19 @@ test("registry and planner stay aligned with current upstream tool names", () =>
   assert.match(planner, /maps_direction_driving/);
   assert.match(planner, /query-tickets/);
   assert.match(planner, /get-train-route-stations/);
+  // RollingGo v2.3：API Key 3 工具 + OAuth 2.0 新增 4 工具 + 机票 2 工具。
+  for (const name of [
+    "searchHotels",
+    "getHotelDetail",
+    "getHotelSearchTags",
+    "hotelPriceConfirm",
+    "searchHotelOrders",
+    "getHotelOrderDetail",
+    "createHotelBookingWithPaymentURL",
+    "searchAirports",
+    "searchFlights",
+  ])
+    assert.ok(planner.includes(`"${name}"`), name);
   assert.match(planner, /\.slice\(0, 10\)/);
   assert.match(planner, /MCP_DISCOVERY_TIMEOUT/);
   const registry = readFileSync(
