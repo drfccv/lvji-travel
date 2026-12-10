@@ -23,7 +23,8 @@ test("conversation research is bounded by a round cap while format keeps its own
 test("AI jobs still bound model context size", () => {
   assert.match(jobs, /MAX_TOOL_RESULT_CHARS = 8000/);
   assert.match(jobs, /MAX_TOOL_HISTORY_CHARS = 96000/);
-  assert.match(planner, /\.slice\(0, 8000\)/);
+  assert.match(planner, /compressToolResult\(safeMcpResult\(result\), 8000\)/);
+  assert.match(jobs, /compressToolResult\(x\.content, MAX_TOOL_RESULT_CHARS\)/);
 });
 
 test("AI jobs reuse duplicate tool calls without removing available tools", () => {

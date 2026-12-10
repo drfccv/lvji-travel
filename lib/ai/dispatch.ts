@@ -73,6 +73,60 @@ export function dispatchAction(
   };
 }
 
+/**
+ * 高置信判断「纯结构调整」：只改既有行程的时间、时长、顺序、预算、锁定或备注，
+ * 不涉及新地点、替换候选或票价/开放时间等实时事实。
+ * 只有明确命中才返回 true；任何模糊表述都返回 false，交回模型按需查询。
+ */
+export function isStructuralOnlyTweak(message: string): boolean {
+  const text = compact(message);
+  if (!text || text.length > 120) return false;
+  const tweak =
+    /(改|调整|修改|推迟|提前|延后|挪|移|删|去掉|移除|锁定|解锁|压缩|缩短|延长|放慢|加快|对调|调换|互换|增加|减少)/.test(
+      text,
+    );
+  const structuralTarget =
+    /(时间|时刻|出发|开始|结束|几点|[0-9]点|小时|分钟|时长|顺序|先后|节奏|预算|费用|花费|锁定|解锁|备注|休息|午休|提前|推迟|延后)/.test(
+      text,
+    );
+  const needsLiveFact =
+    /(新增|加一个|加上|添加|增加一|换成|换个|替换|推荐|附近|周边|门票|票价|价格|多少钱|开放|预约|天气|航班|机票|火车|高铁|车票|怎么走|多远|多久能到|好玩|好吃)/.test(
+      text,
+    );
+  return tweak && structuralTarget && !needsLiveFact;
+}
+
+const chineseDigits: Record<string, string> = {
+  一: "1",
+  二: "2",
+  两: "2",
+  三: "3",
+  四: "4",
+  五: "5",
+  六: "6",
+  七: "7",
+  八: "8",
+  九: "9",
+  十: "10",
+};
+
+/**
+ * 确认方案是否为覆盖多日的完整方案：至少两个不同天的标记且篇幅足够。
+ * 依据权威方案内容而非固定 prompt 关键词判断，最小变更修订不会触发完整性校验。
+ */
+export function isFullPlanAnswer(answer: string): boolean {
+  if (answer.length < 600) return false;
+  const days = new Set(
+    [...answer.matchAll(/第\s*([0-9一二两三四五六七八九十]+)\s*天|Day\s*(\d+)/gi)].map(
+      (match) => {
+        const raw = (match[1] || match[2] || "").toLowerCase();
+        return chineseDigits[raw] || raw;
+      },
+    ),
+  );
+  return days.size >= 2;
+}
+
 export function looksLikePlanCandidate(message: string) {
   if (message.length < 600) return false;
   const hasPlanHeading = /(行程方案|完整行程|逐日行程|旅行方案)/.test(message);

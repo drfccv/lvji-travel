@@ -12,8 +12,12 @@ import {
   systemFor,
   type JobContext,
 } from "./planner";
-import { looksLikePlanCandidate } from "./dispatch";
+import {
+  isStructuralOnlyTweak,
+  looksLikePlanCandidate,
+} from "./dispatch";
 import { compactToolEvidence } from "./evidence";
+import { compressToolResult } from "./tool-result";
 import {
   buildToolCache,
   callSignature,
@@ -206,6 +210,12 @@ export async function advanceAiJob(
           parameters: item.inputSchema || { type: "object", properties: {} },
         },
       }));
+      // 纯结构调整（时间/顺序/预算等）不强制工具调用，避免为改时间而空跑查询；
+      // 模糊请求仍保持 required，由模型至少核验一项实时信息。
+      const structuralOnly =
+        mode === "conversation" &&
+        context.responseKind !== "reply" &&
+        isStructuralOnlyTweak(job.prompt);
       const messages = [
         {
           role: "system",
@@ -214,9 +224,13 @@ export async function advanceAiJob(
             context.responseKind !== "reply" &&
             mode === "format"
               ? `${system}\n本轮只允许为确认方案中的重点景点补充可靠介绍和直接对应图片。当前行程中 metadata.introduction 或 metadata.imageUrl 已非空的项目视为已有资料，不得重复查询。禁止查询路线、距离、坐标、天气、酒店、餐厅、交通票务或其他信息；已有介绍和图片足够时立即调用 finish_research。互不依赖且参数已知的地点应在同一轮一起查询。`
-              : tools.length && context.responseKind !== "reply"
-                ? `${system}\n本轮已经提供实时工具。生成或调整旅行方案时必须至少调用一个与用户需求直接相关的工具核验实时信息，不得跳过工具直接给出未经核验的完整方案。`
-              : system,
+              : tools.length &&
+                  context.responseKind !== "reply" &&
+                  structuralOnly
+                ? `${system}\n本轮已经提供实时工具。本次请求是对既有行程的纯结构调整（时间、顺序、时长、预算等）：不涉及新地点或实时事实时，直接基于当前行程给出最小变更方案即可，不要为了核验而调用无关工具；一旦涉及新地点、替换候选或票价、开放时间等实时信息，仍必须先用工具核验。`
+                : tools.length && context.responseKind !== "reply"
+                  ? `${system}\n本轮已经提供实时工具。生成或调整旅行方案时必须至少调用一个与用户需求直接相关的工具核验实时信息，不得跳过工具直接给出未经核验的完整方案。`
+                  : system,
         },
         ...(context.conversation || []),
         { role: "user", content: job.prompt },
@@ -233,7 +247,9 @@ export async function advanceAiJob(
         MODEL_AGENT_TIMEOUT_MS,
         undefined,
         undefined,
-        tools.length > 0 && context.responseKind !== "reply",
+        tools.length > 0 &&
+          context.responseKind !== "reply" &&
+          !structuralOnly,
         createStreamReporter(mode === "conversation"),
       );
       const requestedCalls = answer.toolCalls.filter(
@@ -287,8 +303,11 @@ export async function advanceAiJob(
         try {
           const output = await assertUsefulPlan(
             job.tripId,
-            job.prompt,
             extractOutput(answer.content),
+            {
+              intent: context.dispatchIntent,
+              confirmedAnswer: context.confirmedAnswer,
+            },
           );
           result = {
             ...(await removeUnreachablePlanImages(output)),
@@ -367,7 +386,7 @@ export async function advanceAiJob(
       });
       const toolMessages = outputs.map((x) => ({
         id: x.id,
-        content: x.content.slice(0, MAX_TOOL_RESULT_CHARS),
+        content: compressToolResult(x.content, MAX_TOOL_RESULT_CHARS),
       }));
       const history = trimToolHistory([
         ...(context.history || []),
@@ -602,8 +621,11 @@ export async function advanceAiJob(
       } else {
         const output = await assertUsefulPlan(
           job.tripId,
-          job.prompt,
           extractOutput(answer.content),
+          {
+            intent: context.dispatchIntent,
+            confirmedAnswer: context.confirmedAnswer,
+          },
         );
         result = {
           ...(await removeUnreachablePlanImages(output)),
@@ -646,8 +668,11 @@ export async function advanceAiJob(
       try {
         const output = await assertUsefulPlan(
           job.tripId,
-          job.prompt,
           extractOutput(answer.content),
+          {
+            intent: context.dispatchIntent,
+            confirmedAnswer: context.confirmedAnswer,
+          },
         );
         result = {
           ...(await removeUnreachablePlanImages(output)),
@@ -693,8 +718,11 @@ export async function advanceAiJob(
       );
       const output = await assertUsefulPlan(
         job.tripId,
-        job.prompt,
         extractOutput(answer.content),
+        {
+          intent: context.dispatchIntent,
+          confirmedAnswer: context.confirmedAnswer,
+        },
       );
       result = {
         ...(await removeUnreachablePlanImages(output)),
