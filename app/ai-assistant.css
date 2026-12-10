@@ -607,7 +607,8 @@
 }
 
 .schedule {
-  padding: 28px 32px;
+  /* padding-top 归零：吸顶标题用 top:0 即可贴住滚动口顶，避免负 margin 与 sticky 叠加导致标题下移 */
+  padding: 0 32px 28px;
   container-type: inline-size;
 }
 .schedule .agenda {
@@ -950,7 +951,8 @@
   position: sticky;
   top: 0;
   z-index: 6;
-  margin: -28px -32px 0;
+  /* 仅横向负 margin 做满宽出血；纵向不留负 margin，sticky top:0 才能精确吸顶 */
+  margin: 0 -32px;
   padding: 16px 32px 12px;
   background: var(--paper);
   border-bottom: 1px solid var(--line);
@@ -964,7 +966,7 @@
 @media (max-width: 720px) {
   .schedule-top {
     top: 64px;
-    margin: -25px -16px 0;
+    margin: 0 -16px;
     padding: 10px 16px;
   }
   .day-tabs-inline {
